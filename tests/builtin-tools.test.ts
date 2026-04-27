@@ -20,6 +20,7 @@ describe("builtin tools", () => {
       "write_file",
       "run_command",
       "memory_read",
+      "skill_run",
     ]);
     expect(registry.metadata("read_file").readOnly).toBe(true);
     expect(registry.metadata("write_file").readOnly).toBe(false);

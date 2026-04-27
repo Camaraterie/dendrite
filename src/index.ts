@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -28,7 +29,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     contextWindow: config.model.contextWindow,
   });
   const transcript = new FileTranscript({ projectName: project.name });
-  const tools = createBuiltinToolRegistry({ projectName: project.name });
+  const tools = createBuiltinToolRegistry({
+    projectName: project.name,
+    domainsDir: path.join(process.cwd(), "domains"),
+    domainName,
+  });
   const permissions = createPermissionContextFromConfig(config, process.cwd(), {
     projectName: project.name,
   });

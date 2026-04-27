@@ -2,6 +2,7 @@ import { exec } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { SkillCatalog } from "../core/domain.js";
 import { MemoryStore, type MemoryScope } from "../core/memory.js";
 import { ToolRegistry, type Tool, type ToolRegistration, type ToolUseContext } from "../tool.js";
 
@@ -55,6 +56,21 @@ export const memoryReadRegistration: ToolRegistration = {
   formatDescription: (input) =>
     `Read memory ${describeField(input, "scope")}:${describeField(input, "path")}`,
   formatUserFacingName: () => "Read memory",
+};
+
+export const skillRunRegistration: ToolRegistration = {
+  name: "skill_run",
+  inputSchema: {
+    type: "object",
+    required: ["name"],
+    properties: {
+      name: { type: "string" },
+      inputs: { type: "object" },
+    },
+  },
+  readOnly: true,
+  formatDescription: (input) => `Run skill ${describeField(input, "name")}`,
+  formatUserFacingName: () => "Run skill",
 };
 
 export class ReadFileTool implements Tool {
@@ -113,10 +129,27 @@ export class MemoryReadTool implements Tool {
   }
 }
 
+export class SkillRunTool implements Tool {
+  readonly #catalog: SkillCatalog;
+
+  constructor(catalog: SkillCatalog) {
+    this.#catalog = catalog;
+  }
+
+  async call(input: unknown, _ctx: ToolUseContext): Promise<unknown> {
+    const name = requireStringField(input, "name", "skill_run");
+    const expansion = await this.#catalog.expand(name);
+    return { ...expansion, inputs: isRecord(input) ? (input.inputs ?? {}) : {} };
+  }
+}
+
 export interface BuiltinToolOptions {
   readonly dendriteHome?: string;
   readonly projectName?: string;
   readonly memoryStore?: MemoryStore;
+  readonly domainsDir?: string;
+  readonly domainName?: string;
+  readonly skillCatalog?: SkillCatalog;
 }
 
 export function registerBuiltinTools(
@@ -124,10 +157,17 @@ export function registerBuiltinTools(
   options: BuiltinToolOptions = {},
 ): ToolRegistry {
   const memoryStore = options.memoryStore ?? new MemoryStore(options);
+  const skillCatalog =
+    options.skillCatalog ??
+    new SkillCatalog({
+      domainsDir: options.domainsDir ?? "domains",
+      domainName: options.domainName ?? "base",
+    });
   registry.register(readFileRegistration, new ReadFileTool());
   registry.register(writeFileRegistration, new WriteFileTool());
   registry.register(runCommandRegistration, new RunCommandTool());
   registry.register(memoryReadRegistration, new MemoryReadTool(memoryStore));
+  registry.register(skillRunRegistration, new SkillRunTool(skillCatalog));
   return registry;
 }
 
