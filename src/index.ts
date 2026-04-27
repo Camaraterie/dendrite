@@ -12,6 +12,7 @@ import { resolveProject } from "./core/project.js";
 import { createSessionId, FileTranscript } from "./core/transcript.js";
 import { SessionExtractor } from "./dream.js";
 import { EvalResultWriter, EvalRunner, runEvalCommand } from "./eval.js";
+import { startEvolutionDashboardStub } from "./evolution.js";
 import { Judge } from "./judge.js";
 import { createPermissionContextFromConfig } from "./permissions.js";
 import { TaskGraphStore } from "./task_graph.js";
@@ -37,6 +38,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     model: process.env.LMSTUDIO_MODEL ?? config.model.modelId,
     contextWindow: config.model.contextWindow,
   });
+  if (args.evolveDashboard) {
+    await startEvolutionDashboardStub(3849);
+    console.log("evolution dashboard stub listening on http://127.0.0.1:3849");
+    return;
+  }
   if (args.evalTarget || args.evalAll) {
     const runner = new EvalRunner(new Judge(model), {
       run: async (testCase) => ({ text: testCase.task }),
@@ -125,6 +131,7 @@ interface CliArgs {
   readonly resumeSessionId?: string;
   readonly evalTarget?: string;
   readonly evalAll?: boolean;
+  readonly evolveDashboard?: boolean;
 }
 
 function parseCliArgs(argv: readonly string[]): CliArgs {
@@ -133,9 +140,17 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
     resumeSessionId?: string;
     evalTarget?: string;
     evalAll?: boolean;
+    evolveDashboard?: boolean;
   } = {};
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === "evolve") {
+      continue;
+    }
+    if (arg === "--dashboard") {
+      parsed.evolveDashboard = true;
+      continue;
+    }
     if (arg === "eval") {
       continue;
     }
