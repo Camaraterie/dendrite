@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+
+import { loadConfig, type PermissionMode } from "./core/config.js";
+import { AgentLoop } from "./core/loop.js";
+import { OpenAICompatibleModelPort } from "./core/model.js";
+import { assembleSystemPrompt } from "./core/prompt.js";
+import { resolveProject } from "./core/project.js";
+import { createSessionId, FileTranscript } from "./core/transcript.js";
+import { createPermissionContextFromConfig } from "./permissions.js";
+import { createBuiltinToolRegistry } from "./tools/builtin.js";
+
+export const version = "0.0.0";
+
+export async function main(argv = process.argv.slice(2)): Promise<void> {
+  const args = parseCliArgs(argv);
+  const config = await loadConfig();
+  const project = await resolveProject({ defaultDomain: config.domain.default });
+  const domainName = args.domain ?? project.entry.default_domain ?? config.domain.default;
+  const sessionId = createSessionId();
+  const model = new OpenAICompatibleModelPort({
+    baseUrl: process.env.LMSTUDIO_URL ?? config.model.baseUrl,
+    apiKey: process.env.LMSTUDIO_API_KEY ?? config.model.apiKey,
+    model: process.env.LMSTUDIO_MODEL ?? config.model.modelId,
+    contextWindow: config.model.contextWindow,
+  });
+  const transcript = new FileTranscript({ projectName: project.name });
+  const tools = createBuiltinToolRegistry();
+  const permissions = createPermissionContextFromConfig(config, process.cwd(), {
+    projectName: project.name,
+  });
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  const loop = new AgentLoop({
+    sessionId,
+    model,
+    tools,
+    transcript,
+    config,
+    permissions,
+    systemPromptProvider: async () =>
+      (
+        await assembleSystemPrompt({
+          repoRoot: process.cwd(),
+          cwd: process.cwd(),
+          domainName,
+          projectName: project.name,
+        })
+      ).text,
+    permissionPrompt: async ({ toolName, outcome }) => {
+      return await askPermission(rl, toolName, outcome.reason ?? "permission required");
+    },
+    output: {
+      write: (text) => {
+        process.stdout.write(text);
+      },
+    },
+  });
+  let reason = "eof";
+  rl.on("SIGINT", () => {
+    reason = "sigint";
+    rl.close();
+  });
+
+  await loop.start();
+  try {
+    rl.setPrompt(formatPrompt(config.loop.promptLabel, permissions.mode));
+    rl.prompt();
+    for await (const line of rl) {
+      const trimmed = line.trim();
+      if (trimmed === "/exit" || trimmed === "/quit") {
+        reason = "user_exit";
+        break;
+      }
+      if (trimmed.startsWith("/mode")) {
+        handleModeCommand(trimmed, permissions);
+        rl.setPrompt(formatPrompt(config.loop.promptLabel, permissions.mode));
+        rl.prompt();
+        continue;
+      }
+      await loop.runTurn(line);
+      process.stdout.write("\n");
+      rl.setPrompt(formatPrompt(config.loop.promptLabel, permissions.mode));
+      rl.prompt();
+    }
+  } finally {
+    await loop.end(reason);
+  }
+}
+
+interface CliArgs {
+  readonly domain?: string;
+}
+
+function parseCliArgs(argv: readonly string[]): CliArgs {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--domain") {
+      return { domain: argv[index + 1] };
+    }
+    if (arg?.startsWith("--domain=")) {
+      return { domain: arg.slice("--domain=".length) };
+    }
+  }
+  return {};
+}
+
+function formatPrompt(basePrompt: string, mode: PermissionMode): string {
+  return `[${mode}] ${basePrompt}`;
+}
+
+function handleModeCommand(command: string, permissions: { mode: PermissionMode }): void {
+  const [, requestedMode] = command.split(/\s+/u);
+  if (!requestedMode) {
+    console.log(`mode: ${permissions.mode}`);
+    return;
+  }
+  if (!isPermissionMode(requestedMode)) {
+    console.log("usage: /mode default|plan|acceptEdits|auto|supervised");
+    return;
+  }
+  permissions.mode = requestedMode;
+  console.log(`mode: ${permissions.mode}`);
+}
+
+function isPermissionMode(value: string): value is PermissionMode {
+  return ["default", "plan", "acceptEdits", "auto", "supervised"].includes(value);
+}
+
+async function askPermission(
+  rl: ReturnType<typeof createInterface>,
+  toolName: string,
+  reason: string,
+): Promise<boolean> {
+  return await new Promise<boolean>((resolve) => {
+    rl.question(`\nAllow ${toolName}? ${reason} [y/N] `, (answer) => {
+      resolve(/^(y|yes)$/iu.test(answer.trim()));
+    });
+  });
+}
+
+const invokedPath = process.argv[1] ? pathToFileURL(process.argv[1]).href : undefined;
+if (invokedPath === import.meta.url) {
+  void main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}

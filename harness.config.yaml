@@ -1,0 +1,4 @@
+domain:
+  default: base
+permissions:
+  mode: default
