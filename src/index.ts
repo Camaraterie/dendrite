@@ -11,6 +11,8 @@ import { assembleSystemPrompt } from "./core/prompt.js";
 import { resolveProject } from "./core/project.js";
 import { createSessionId, FileTranscript } from "./core/transcript.js";
 import { SessionExtractor } from "./dream.js";
+import { EvalResultWriter, EvalRunner, runEvalCommand } from "./eval.js";
+import { Judge } from "./judge.js";
 import { createPermissionContextFromConfig } from "./permissions.js";
 import { TaskGraphStore } from "./task_graph.js";
 import { TeamRuntime, renderTeamState } from "./team.js";
@@ -35,6 +37,21 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     model: process.env.LMSTUDIO_MODEL ?? config.model.modelId,
     contextWindow: config.model.contextWindow,
   });
+  if (args.evalTarget || args.evalAll) {
+    const runner = new EvalRunner(new Judge(model), {
+      run: async (testCase) => ({ text: testCase.task }),
+    });
+    const results = await runEvalCommand({
+      target: args.evalTarget,
+      all: args.evalAll,
+      runner,
+      writer: new EvalResultWriter(),
+    });
+    for (const result of results) {
+      console.log(`${result.artifactPath}: ${result.score.toFixed(3)}`);
+    }
+    return;
+  }
   const tools = createBuiltinToolRegistry({
     projectName: project.name,
     domainsDir: path.join(process.cwd(), "domains"),
@@ -106,12 +123,31 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 interface CliArgs {
   readonly domain?: string;
   readonly resumeSessionId?: string;
+  readonly evalTarget?: string;
+  readonly evalAll?: boolean;
 }
 
 function parseCliArgs(argv: readonly string[]): CliArgs {
-  const parsed: { domain?: string; resumeSessionId?: string } = {};
+  const parsed: {
+    domain?: string;
+    resumeSessionId?: string;
+    evalTarget?: string;
+    evalAll?: boolean;
+  } = {};
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === "eval") {
+      continue;
+    }
+    if (arg === "--target") {
+      parsed.evalTarget = argv[index + 1];
+      index += 1;
+      continue;
+    }
+    if (arg === "--all") {
+      parsed.evalAll = true;
+      continue;
+    }
     if (arg === "resume") {
       parsed.resumeSessionId = argv[index + 1];
       index += 1;
