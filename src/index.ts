@@ -3,6 +3,13 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
+import {
+  FrozenBundleRuntime,
+  bakeDomain,
+  diffBundles,
+  initFromBundle,
+  loadBundle,
+} from "./bake.js";
 import { loadConfig, type PermissionMode } from "./core/config.js";
 import { AgentLoop } from "./core/loop.js";
 import { MemoryStore } from "./core/memory.js";
@@ -24,6 +31,28 @@ export const version = "0.0.0";
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   const args = parseCliArgs(argv);
   const config = await loadConfig();
+  if (args.bakeDomain) {
+    const bundle = await bakeDomain({
+      domain: args.bakeDomain,
+      outFile: args.outFile ?? `${args.bakeDomain}.bundle.yaml`,
+    });
+    console.log(`baked ${bundle.metadata.name} ${bundle.metadata.hash}`);
+    return;
+  }
+  if (args.serveBundle) {
+    const runtime = new FrozenBundleRuntime(await loadBundle(args.serveBundle));
+    console.log(runtime.systemPrompt());
+    return;
+  }
+  if (args.initFrom) {
+    await initFromBundle(args.initFrom, process.cwd());
+    console.log(`initialized from ${args.initFrom}`);
+    return;
+  }
+  if (args.diffBundles) {
+    console.log(await diffBundles(args.diffBundles[0], args.diffBundles[1]));
+    return;
+  }
   const project = await resolveProject({ defaultDomain: config.domain.default });
   const domainName = args.domain ?? project.entry.default_domain ?? config.domain.default;
   const transcript = new FileTranscript({ projectName: project.name });
@@ -132,6 +161,11 @@ interface CliArgs {
   readonly evalTarget?: string;
   readonly evalAll?: boolean;
   readonly evolveDashboard?: boolean;
+  readonly bakeDomain?: string;
+  readonly outFile?: string;
+  readonly serveBundle?: string;
+  readonly initFrom?: string;
+  readonly diffBundles?: readonly [string, string];
 }
 
 function parseCliArgs(argv: readonly string[]): CliArgs {
@@ -141,17 +175,52 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
     evalTarget?: string;
     evalAll?: boolean;
     evolveDashboard?: boolean;
+    bakeDomain?: string;
+    outFile?: string;
+    serveBundle?: string;
+    initFrom?: string;
+    diffBundles?: readonly [string, string];
   } = {};
+  const command = argv[0];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === "evolve") {
+    if (arg === "bake" || arg === "serve" || arg === "init" || arg === "evolve" || arg === "eval") {
+      continue;
+    }
+    if (arg === "diff") {
+      if (argv[index + 1] && argv[index + 2]) {
+        parsed.diffBundles = [argv[index + 1], argv[index + 2]];
+      }
+      break;
+    }
+    if (arg === "--domain") {
+      parsed.domain = argv[index + 1];
+      if (command === "bake") parsed.bakeDomain = argv[index + 1];
+      index += 1;
+      continue;
+    }
+    if (arg?.startsWith("--domain=")) {
+      parsed.domain = arg.slice("--domain=".length);
+      if (command === "bake") parsed.bakeDomain = parsed.domain;
+      continue;
+    }
+    if (arg === "--out") {
+      parsed.outFile = argv[index + 1];
+      index += 1;
+      continue;
+    }
+    if (arg === "--bundle") {
+      parsed.serveBundle = argv[index + 1];
+      index += 1;
+      continue;
+    }
+    if (arg === "--from") {
+      parsed.initFrom = argv[index + 1];
+      index += 1;
       continue;
     }
     if (arg === "--dashboard") {
       parsed.evolveDashboard = true;
-      continue;
-    }
-    if (arg === "eval") {
       continue;
     }
     if (arg === "--target") {
@@ -166,15 +235,6 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
     if (arg === "resume") {
       parsed.resumeSessionId = argv[index + 1];
       index += 1;
-      continue;
-    }
-    if (arg === "--domain") {
-      parsed.domain = argv[index + 1];
-      index += 1;
-      continue;
-    }
-    if (arg?.startsWith("--domain=")) {
-      parsed.domain = arg.slice("--domain=".length);
     }
   }
   return parsed;
