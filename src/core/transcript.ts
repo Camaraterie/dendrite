@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -143,6 +143,14 @@ export interface TranscriptPort {
   read(sessionId: string): AsyncIterable<TranscriptEvent>;
   tail(sessionId: string, fromIndex?: number): AsyncIterable<TranscriptEvent>;
   resolveSessionPath(sessionId: string): string;
+  writeCompactionArtifact(
+    sessionId: string,
+    compactionId: string,
+    artifact: unknown,
+  ): Promise<string>;
+  readCompactionArtifact(sessionId: string, compactionId: string): Promise<unknown>;
+  listCompactionArtifacts(sessionId: string): Promise<string[]>;
+  readJsonRef(sessionId: string, ref: string): Promise<unknown>;
 }
 
 export interface FileTranscriptOptions {
@@ -215,6 +223,48 @@ export class FileTranscript implements TranscriptPort {
       }
       index += 1;
     }
+  }
+
+  async writeCompactionArtifact(
+    sessionId: string,
+    compactionId: string,
+    artifact: unknown,
+  ): Promise<string> {
+    const sessionDir = this.resolveSessionPath(sessionId);
+    await this.#ensureSessionDir(sessionDir);
+    const ref = path.join("compactions", `${sanitizeFilePart(compactionId)}.json`);
+    await writeFile(path.join(sessionDir, ref), `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+    return ref;
+  }
+
+  async readCompactionArtifact(sessionId: string, compactionId: string): Promise<unknown> {
+    return await this.readJsonRef(sessionId, path.join("compactions", `${compactionId}.json`));
+  }
+
+  async listCompactionArtifacts(sessionId: string): Promise<string[]> {
+    const compactionsDir = path.join(this.resolveSessionPath(sessionId), "compactions");
+    try {
+      const entries = await readdir(compactionsDir);
+      return entries
+        .filter((entry) => entry.endsWith(".json"))
+        .map((entry) => entry.slice(0, -".json".length))
+        .sort();
+    } catch (error) {
+      if (isNodeError(error) && error.code === "ENOENT") {
+        return [];
+      }
+      throw error;
+    }
+  }
+
+  async readJsonRef(sessionId: string, ref: string): Promise<unknown> {
+    const sessionDir = this.resolveSessionPath(sessionId);
+    const absolute = path.resolve(sessionDir, ref);
+    const relative = path.relative(sessionDir, absolute);
+    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+      throw new Error(`Ref escapes session directory: ${ref}`);
+    }
+    return JSON.parse(await readFile(absolute, "utf8")) as unknown;
   }
 
   async #ensureSessionDir(sessionDir: string): Promise<void> {
