@@ -12,6 +12,7 @@ import { resolveProject } from "./core/project.js";
 import { createSessionId, FileTranscript } from "./core/transcript.js";
 import { SessionExtractor } from "./dream.js";
 import { createPermissionContextFromConfig } from "./permissions.js";
+import { TaskGraphStore } from "./task_graph.js";
 import { createBuiltinToolRegistry } from "./tools/builtin.js";
 
 export const version = "0.0.0";
@@ -21,6 +22,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   const config = await loadConfig();
   const project = await resolveProject({ defaultDomain: config.domain.default });
   const domainName = args.domain ?? project.entry.default_domain ?? config.domain.default;
+  const transcript = new FileTranscript({ projectName: project.name });
+  if (args.resumeSessionId) {
+    const graph = await new TaskGraphStore(transcript).load(args.resumeSessionId);
+    console.log(`resumed task graph ${graph.id}: ${graph.tasks.length} task(s)`);
+    return;
+  }
   const sessionId = createSessionId();
   const model = new OpenAICompatibleModelPort({
     baseUrl: process.env.LMSTUDIO_URL ?? config.model.baseUrl,
@@ -28,7 +35,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     model: process.env.LMSTUDIO_MODEL ?? config.model.modelId,
     contextWindow: config.model.contextWindow,
   });
-  const transcript = new FileTranscript({ projectName: project.name });
   const tools = createBuiltinToolRegistry({
     projectName: project.name,
     domainsDir: path.join(process.cwd(), "domains"),
@@ -99,19 +105,28 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
 interface CliArgs {
   readonly domain?: string;
+  readonly resumeSessionId?: string;
 }
 
 function parseCliArgs(argv: readonly string[]): CliArgs {
+  const parsed: { domain?: string; resumeSessionId?: string } = {};
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === "resume") {
+      parsed.resumeSessionId = argv[index + 1];
+      index += 1;
+      continue;
+    }
     if (arg === "--domain") {
-      return { domain: argv[index + 1] };
+      parsed.domain = argv[index + 1];
+      index += 1;
+      continue;
     }
     if (arg?.startsWith("--domain=")) {
-      return { domain: arg.slice("--domain=".length) };
+      parsed.domain = arg.slice("--domain=".length);
     }
   }
-  return {};
+  return parsed;
 }
 
 function formatPrompt(basePrompt: string, mode: PermissionMode): string {

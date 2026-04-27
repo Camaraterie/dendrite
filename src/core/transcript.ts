@@ -151,8 +151,17 @@ export interface TranscriptPort {
   readCompactionArtifact(sessionId: string, compactionId: string): Promise<unknown>;
   listCompactionArtifacts(sessionId: string): Promise<string[]>;
   readJsonRef(sessionId: string, ref: string): Promise<unknown>;
+  writeSessionJson(sessionId: string, relativePath: string, payload: unknown): Promise<string>;
+  readSessionJson(sessionId: string, relativePath: string): Promise<unknown>;
   resolveAgentPath(sessionId: string, agentId: string): string;
   writeAgentEvent(sessionId: string, agentId: string, event: unknown): Promise<void>;
+  writeAgentMeta(sessionId: string, agentId: string, meta: unknown): Promise<void>;
+  writeAgentJson(
+    sessionId: string,
+    agentId: string,
+    relativePath: string,
+    payload: unknown,
+  ): Promise<string>;
   listAgentIds(sessionId: string): Promise<string[]>;
 }
 
@@ -270,16 +279,52 @@ export class FileTranscript implements TranscriptPort {
     return JSON.parse(await readFile(absolute, "utf8")) as unknown;
   }
 
+  async writeSessionJson(
+    sessionId: string,
+    relativePath: string,
+    payload: unknown,
+  ): Promise<string> {
+    const sessionDir = this.resolveSessionPath(sessionId);
+    await this.#ensureSessionDir(sessionDir);
+    const absolute = safeResolve(sessionDir, relativePath);
+    await mkdir(path.dirname(absolute), { recursive: true });
+    await writeFile(absolute, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+    return path.relative(sessionDir, absolute);
+  }
+
+  async readSessionJson(sessionId: string, relativePath: string): Promise<unknown> {
+    const sessionDir = this.resolveSessionPath(sessionId);
+    return JSON.parse(await readFile(safeResolve(sessionDir, relativePath), "utf8")) as unknown;
+  }
+
   resolveAgentPath(sessionId: string, agentId: string): string {
-    return path.join(this.resolveSessionPath(sessionId), "agents", sanitizeFilePart(agentId));
+    return safeResolve(path.join(this.resolveSessionPath(sessionId), "agents"), agentId);
   }
 
   async writeAgentEvent(sessionId: string, agentId: string, event: unknown): Promise<void> {
     const agentDir = this.resolveAgentPath(sessionId, agentId);
-    await mkdir(path.join(agentDir, "tool_calls"), { recursive: true });
-    await mkdir(path.join(agentDir, "compactions"), { recursive: true });
-    await mkdir(path.join(agentDir, "agents"), { recursive: true });
+    await this.#ensureAgentDir(agentDir);
     await appendFile(path.join(agentDir, "transcript.jsonl"), `${JSON.stringify(event)}\n`, "utf8");
+  }
+
+  async writeAgentMeta(sessionId: string, agentId: string, meta: unknown): Promise<void> {
+    const agentDir = this.resolveAgentPath(sessionId, agentId);
+    await this.#ensureAgentDir(agentDir);
+    await writeFile(path.join(agentDir, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`, "utf8");
+  }
+
+  async writeAgentJson(
+    sessionId: string,
+    agentId: string,
+    relativePath: string,
+    payload: unknown,
+  ): Promise<string> {
+    const agentDir = this.resolveAgentPath(sessionId, agentId);
+    await this.#ensureAgentDir(agentDir);
+    const absolute = safeResolve(agentDir, relativePath);
+    await mkdir(path.dirname(absolute), { recursive: true });
+    await writeFile(absolute, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+    return path.relative(agentDir, absolute);
   }
 
   async listAgentIds(sessionId: string): Promise<string[]> {
@@ -302,6 +347,12 @@ export class FileTranscript implements TranscriptPort {
     await mkdir(path.join(sessionDir, "tool_calls"), { recursive: true });
     await mkdir(path.join(sessionDir, "compactions"), { recursive: true });
     await mkdir(path.join(sessionDir, "agents"), { recursive: true });
+  }
+
+  async #ensureAgentDir(agentDir: string): Promise<void> {
+    await mkdir(path.join(agentDir, "tool_calls"), { recursive: true });
+    await mkdir(path.join(agentDir, "compactions"), { recursive: true });
+    await mkdir(path.join(agentDir, "agents"), { recursive: true });
   }
 
   async #normalizeEvent(event: TranscriptEventInput, sessionDir: string): Promise<TranscriptEvent> {
@@ -384,6 +435,15 @@ export function createSessionId(now = new Date()): string {
 
 function sanitizeFilePart(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "_");
+}
+
+function safeResolve(root: string, relativePath: string): string {
+  const absolute = path.resolve(root, relativePath);
+  const relative = path.relative(root, absolute);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error(`Path escapes transcript root: ${relativePath}`);
+  }
+  return absolute;
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {

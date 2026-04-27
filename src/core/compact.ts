@@ -280,6 +280,7 @@ export class Compactor {
       summary = renderSevenSectionSummary(rawModelSummary, effectiveFileLists);
     }
 
+    summary = appendTaskGraphReference(summary, options.restoration?.activeTaskGraph);
     const tokensAfter = this.#model.count(
       [summary, ...keptEntries.map((entry) => entry.text)].join("\n"),
     );
@@ -654,6 +655,21 @@ function fallbackLine(rawSummary: string): string {
     .map((line) => line.trim())
     .find((line) => line.length > 0);
   return firstLine ? firstLine : "Compacted prior session context.";
+}
+
+function appendTaskGraphReference(summary: string, activeTaskGraph: unknown): string {
+  if (!isRecord(activeTaskGraph) || !Array.isArray(activeTaskGraph.tasks)) {
+    return summary;
+  }
+  const pending = activeTaskGraph.tasks
+    .filter((task): task is Record<string, unknown> => isRecord(task) && task.status !== "done")
+    .map(
+      (task) => `- ${String(task.id)} [${String(task.status)}]: ${String(task.description ?? "")}`,
+    );
+  if (pending.length === 0) {
+    return summary;
+  }
+  return `${summary}\n\n# Pending Tasks\n${pending.join("\n")}`;
 }
 
 function nextContextFromArtifact(
