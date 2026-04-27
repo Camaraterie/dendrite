@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { parseDocument } from "yaml";
 
+import { MemoryStore } from "./memory.js";
+
 export const SYSTEM_PROMPT_SECTION_ORDER = [
   "identity.md",
   "safety_rules.md",
@@ -64,7 +66,9 @@ export async function assembleSystemPrompt(
   const domains = await loadDomainChain(domainsDir, domainName);
   const domainPromptSections = await loadDomainPromptSections(domainsDir, domains);
   const skills = await loadSkillSummaries(domainsDir, domains);
-  const memoryIndex = await loadMemoryIndex(dendriteHome, options.projectName);
+  const memoryIndex = (
+    await new MemoryStore({ dendriteHome, projectName: options.projectName }).loadIndexes()
+  ).injectedText;
 
   const parts: string[] = [];
   for (const section of sections) {
@@ -228,37 +232,6 @@ async function listMarkdownFiles(dir: string): Promise<string[]> {
   } catch (error) {
     if (isNodeError(error) && error.code === "ENOENT") {
       return [];
-    }
-    throw error;
-  }
-}
-
-async function loadMemoryIndex(
-  dendriteHome: string,
-  projectName: string | undefined,
-): Promise<string> {
-  const parts: string[] = [];
-  const globalMemory = await readOptional(path.join(dendriteHome, "memory", "MEMORY.md"));
-  if (globalMemory) {
-    parts.push(`# Global Memory Index\n\n${globalMemory.trim()}`);
-  }
-  if (projectName) {
-    const projectMemory = await readOptional(
-      path.join(dendriteHome, "projects", projectName, "memory", "MEMORY.md"),
-    );
-    if (projectMemory) {
-      parts.push(`# Project Memory Index\n\n${projectMemory.trim()}`);
-    }
-  }
-  return parts.join("\n\n");
-}
-
-async function readOptional(filePath: string): Promise<string | undefined> {
-  try {
-    return await readFile(filePath, "utf8");
-  } catch (error) {
-    if (isNodeError(error) && error.code === "ENOENT") {
-      return undefined;
     }
     throw error;
   }

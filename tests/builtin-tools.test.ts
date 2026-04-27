@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -12,19 +12,21 @@ async function tempDir(): Promise<string> {
 }
 
 describe("builtin tools", () => {
-  it("registers read_file, write_file, and run_command with metadata", () => {
+  it("registers read_file, write_file, run_command, and memory_read with metadata", () => {
     const registry = createBuiltinToolRegistry();
 
     expect(registry.registrations().map((tool) => tool.name)).toEqual([
       "read_file",
       "write_file",
       "run_command",
+      "memory_read",
     ]);
     expect(registry.metadata("read_file").readOnly).toBe(true);
     expect(registry.metadata("write_file").readOnly).toBe(false);
     expect(registry.metadata("run_command").formatDescription({ command: "npm test" })).toBe(
       "Run npm test",
     );
+    expect(registry.metadata("memory_read").readOnly).toBe(true);
   });
 
   it("read_file returns content and records read state", async () => {
@@ -64,6 +66,24 @@ describe("builtin tools", () => {
 
     await registry.call("write_file", { path: "nested/out.txt", content: "second" }, ctx);
     await expect(readFile(path.join(root, "nested", "out.txt"), "utf8")).resolves.toBe("second");
+  });
+
+  it("memory_read returns a memory body on demand", async () => {
+    const dendriteHome = await tempDir();
+    await mkdir(path.join(dendriteHome, "memory"), { recursive: true });
+    await writeFile(
+      path.join(dendriteHome, "memory", "user.md"),
+      "---\ntype: user\n---\n\nChris likes concise updates.\n",
+      "utf8",
+    );
+
+    await expect(
+      createBuiltinToolRegistry({ dendriteHome }).call(
+        "memory_read",
+        { scope: "global", path: "user.md" },
+        createToolUseContext(),
+      ),
+    ).resolves.toMatchObject({ type: "user", body: expect.stringContaining("concise") });
   });
 
   it("run_command captures stdout, stderr, and non-zero exit without throwing", async () => {

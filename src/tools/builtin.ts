@@ -2,6 +2,7 @@ import { exec } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { MemoryStore, type MemoryScope } from "../core/memory.js";
 import { ToolRegistry, type Tool, type ToolRegistration, type ToolUseContext } from "../tool.js";
 
 export const readFileRegistration: ToolRegistration = {
@@ -38,6 +39,22 @@ export const runCommandRegistration: ToolRegistration = {
   readOnly: false,
   formatDescription: (input) => `Run ${describeField(input, "command")}`,
   formatUserFacingName: () => "Run command",
+};
+
+export const memoryReadRegistration: ToolRegistration = {
+  name: "memory_read",
+  inputSchema: {
+    type: "object",
+    required: ["scope", "path"],
+    properties: {
+      scope: { type: "string", enum: ["global", "project"] },
+      path: { type: "string" },
+    },
+  },
+  readOnly: true,
+  formatDescription: (input) =>
+    `Read memory ${describeField(input, "scope")}:${describeField(input, "path")}`,
+  formatUserFacingName: () => "Read memory",
 };
 
 export class ReadFileTool implements Tool {
@@ -78,15 +95,44 @@ export class RunCommandTool implements Tool {
   }
 }
 
-export function registerBuiltinTools(registry = new ToolRegistry()): ToolRegistry {
+export class MemoryReadTool implements Tool {
+  readonly #memoryStore: MemoryStore;
+
+  constructor(memoryStore: MemoryStore) {
+    this.#memoryStore = memoryStore;
+  }
+
+  async call(
+    input: unknown,
+    _ctx: ToolUseContext,
+  ): Promise<{ path: string; type: string; body: string }> {
+    const scope = requireMemoryScope(input);
+    const relativePath = requireStringField(input, "path", "memory_read");
+    const memory = await this.#memoryStore.loadMemoryFile(scope, relativePath);
+    return { path: memory.relativePath, type: memory.type, body: memory.body };
+  }
+}
+
+export interface BuiltinToolOptions {
+  readonly dendriteHome?: string;
+  readonly projectName?: string;
+  readonly memoryStore?: MemoryStore;
+}
+
+export function registerBuiltinTools(
+  registry = new ToolRegistry(),
+  options: BuiltinToolOptions = {},
+): ToolRegistry {
+  const memoryStore = options.memoryStore ?? new MemoryStore(options);
   registry.register(readFileRegistration, new ReadFileTool());
   registry.register(writeFileRegistration, new WriteFileTool());
   registry.register(runCommandRegistration, new RunCommandTool());
+  registry.register(memoryReadRegistration, new MemoryReadTool(memoryStore));
   return registry;
 }
 
-export function createBuiltinToolRegistry(): ToolRegistry {
-  return registerBuiltinTools(new ToolRegistry());
+export function createBuiltinToolRegistry(options: BuiltinToolOptions = {}): ToolRegistry {
+  return registerBuiltinTools(new ToolRegistry(), options);
 }
 
 function resolveToolPath(rawPath: string, ctx: ToolUseContext): string {
@@ -105,6 +151,14 @@ function describeField(input: unknown, field: string): string {
     return input[field];
   }
   return `<${field}>`;
+}
+
+function requireMemoryScope(input: unknown): MemoryScope {
+  const scope = requireStringField(input, "scope", "memory_read");
+  if (scope !== "global" && scope !== "project") {
+    throw new Error("memory_read expects input.scope to be 'global' or 'project'");
+  }
+  return scope;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

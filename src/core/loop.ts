@@ -21,6 +21,10 @@ export interface PermissionPromptRequest {
 
 export type PermissionPrompt = (request: PermissionPromptRequest) => Promise<boolean>;
 
+export interface SessionEndExtractor {
+  runSessionExtract(sessionId: string): Promise<unknown>;
+}
+
 export interface AgentLoopOptions {
   readonly sessionId: string;
   readonly model: ModelPort;
@@ -34,6 +38,7 @@ export interface AgentLoopOptions {
   readonly systemPromptProvider?: () => Promise<string>;
   readonly permissions?: PermissionContext;
   readonly permissionPrompt?: PermissionPrompt;
+  readonly sessionExtractor?: SessionEndExtractor;
 }
 
 export interface RunTurnResult {
@@ -54,6 +59,7 @@ export class AgentLoop {
   readonly #systemPromptProvider?: () => Promise<string>;
   readonly #permissions: PermissionContext;
   readonly #permissionPrompt?: PermissionPrompt;
+  readonly #sessionExtractor?: SessionEndExtractor;
   readonly #messages: Message[] = [];
 
   constructor(options: AgentLoopOptions) {
@@ -70,6 +76,7 @@ export class AgentLoop {
     this.#permissions =
       options.permissions ?? createPermissionContextFromConfig(options.config, this.#projectRoot);
     this.#permissionPrompt = options.permissionPrompt;
+    this.#sessionExtractor = options.sessionExtractor;
   }
 
   async start(): Promise<void> {
@@ -82,6 +89,7 @@ export class AgentLoop {
 
   async end(reason: string): Promise<void> {
     await this.#transcript.emit({ kind: "session_end", sessionId: this.#sessionId, reason });
+    await this.#sessionExtractor?.runSessionExtract(this.#sessionId);
   }
 
   async runSession(input: AsyncIterable<string> | Iterable<string>): Promise<void> {

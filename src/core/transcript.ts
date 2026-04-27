@@ -151,6 +151,9 @@ export interface TranscriptPort {
   readCompactionArtifact(sessionId: string, compactionId: string): Promise<unknown>;
   listCompactionArtifacts(sessionId: string): Promise<string[]>;
   readJsonRef(sessionId: string, ref: string): Promise<unknown>;
+  resolveAgentPath(sessionId: string, agentId: string): string;
+  writeAgentEvent(sessionId: string, agentId: string, event: unknown): Promise<void>;
+  listAgentIds(sessionId: string): Promise<string[]>;
 }
 
 export interface FileTranscriptOptions {
@@ -265,6 +268,34 @@ export class FileTranscript implements TranscriptPort {
       throw new Error(`Ref escapes session directory: ${ref}`);
     }
     return JSON.parse(await readFile(absolute, "utf8")) as unknown;
+  }
+
+  resolveAgentPath(sessionId: string, agentId: string): string {
+    return path.join(this.resolveSessionPath(sessionId), "agents", sanitizeFilePart(agentId));
+  }
+
+  async writeAgentEvent(sessionId: string, agentId: string, event: unknown): Promise<void> {
+    const agentDir = this.resolveAgentPath(sessionId, agentId);
+    await mkdir(path.join(agentDir, "tool_calls"), { recursive: true });
+    await mkdir(path.join(agentDir, "compactions"), { recursive: true });
+    await mkdir(path.join(agentDir, "agents"), { recursive: true });
+    await appendFile(path.join(agentDir, "transcript.jsonl"), `${JSON.stringify(event)}\n`, "utf8");
+  }
+
+  async listAgentIds(sessionId: string): Promise<string[]> {
+    const agentsDir = path.join(this.resolveSessionPath(sessionId), "agents");
+    try {
+      const entries = await readdir(agentsDir, { withFileTypes: true });
+      return entries
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort();
+    } catch (error) {
+      if (isNodeError(error) && error.code === "ENOENT") {
+        return [];
+      }
+      throw error;
+    }
   }
 
   async #ensureSessionDir(sessionDir: string): Promise<void> {

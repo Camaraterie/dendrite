@@ -4,10 +4,12 @@ import { pathToFileURL } from "node:url";
 
 import { loadConfig, type PermissionMode } from "./core/config.js";
 import { AgentLoop } from "./core/loop.js";
+import { MemoryStore } from "./core/memory.js";
 import { OpenAICompatibleModelPort } from "./core/model.js";
 import { assembleSystemPrompt } from "./core/prompt.js";
 import { resolveProject } from "./core/project.js";
 import { createSessionId, FileTranscript } from "./core/transcript.js";
+import { SessionExtractor } from "./dream.js";
 import { createPermissionContextFromConfig } from "./permissions.js";
 import { createBuiltinToolRegistry } from "./tools/builtin.js";
 
@@ -26,10 +28,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     contextWindow: config.model.contextWindow,
   });
   const transcript = new FileTranscript({ projectName: project.name });
-  const tools = createBuiltinToolRegistry();
+  const tools = createBuiltinToolRegistry({ projectName: project.name });
   const permissions = createPermissionContextFromConfig(config, process.cwd(), {
     projectName: project.name,
   });
+  const memoryStore = new MemoryStore({ projectName: project.name });
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
   const loop = new AgentLoop({
     sessionId,
@@ -38,6 +41,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     transcript,
     config,
     permissions,
+    sessionExtractor: new SessionExtractor({ transcript, model, memoryStore }),
     systemPromptProvider: async () =>
       (
         await assembleSystemPrompt({
