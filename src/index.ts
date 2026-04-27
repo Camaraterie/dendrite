@@ -13,6 +13,7 @@ import { createSessionId, FileTranscript } from "./core/transcript.js";
 import { SessionExtractor } from "./dream.js";
 import { createPermissionContextFromConfig } from "./permissions.js";
 import { TaskGraphStore } from "./task_graph.js";
+import { TeamRuntime, renderTeamState } from "./team.js";
 import { createBuiltinToolRegistry } from "./tools/builtin.js";
 
 export const version = "0.0.0";
@@ -24,8 +25,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   const domainName = args.domain ?? project.entry.default_domain ?? config.domain.default;
   const transcript = new FileTranscript({ projectName: project.name });
   if (args.resumeSessionId) {
-    const graph = await new TaskGraphStore(transcript).load(args.resumeSessionId);
-    console.log(`resumed task graph ${graph.id}: ${graph.tasks.length} task(s)`);
+    await resumeSession(args.resumeSessionId, transcript);
     return;
   }
   const sessionId = createSessionId();
@@ -127,6 +127,18 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
     }
   }
   return parsed;
+}
+
+async function resumeSession(sessionId: string, transcript: FileTranscript): Promise<void> {
+  try {
+    const graph = await new TaskGraphStore(transcript).load(sessionId);
+    console.log(`resumed task graph ${graph.id}: ${graph.tasks.length} task(s)`);
+    return;
+  } catch {
+    // A session may have a team without an active DAG.
+  }
+  const team = await new TeamRuntime(transcript).resume(sessionId);
+  console.log(renderTeamState(team));
 }
 
 function formatPrompt(basePrompt: string, mode: PermissionMode): string {

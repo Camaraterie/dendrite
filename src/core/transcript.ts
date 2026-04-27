@@ -153,6 +153,8 @@ export interface TranscriptPort {
   readJsonRef(sessionId: string, ref: string): Promise<unknown>;
   writeSessionJson(sessionId: string, relativePath: string, payload: unknown): Promise<string>;
   readSessionJson(sessionId: string, relativePath: string): Promise<unknown>;
+  appendSessionJsonl(sessionId: string, relativePath: string, payload: unknown): Promise<string>;
+  readSessionJsonl(sessionId: string, relativePath: string): Promise<unknown[]>;
   resolveAgentPath(sessionId: string, agentId: string): string;
   writeAgentEvent(sessionId: string, agentId: string, event: unknown): Promise<void>;
   writeAgentMeta(sessionId: string, agentId: string, meta: unknown): Promise<void>;
@@ -295,6 +297,35 @@ export class FileTranscript implements TranscriptPort {
   async readSessionJson(sessionId: string, relativePath: string): Promise<unknown> {
     const sessionDir = this.resolveSessionPath(sessionId);
     return JSON.parse(await readFile(safeResolve(sessionDir, relativePath), "utf8")) as unknown;
+  }
+
+  async appendSessionJsonl(
+    sessionId: string,
+    relativePath: string,
+    payload: unknown,
+  ): Promise<string> {
+    const sessionDir = this.resolveSessionPath(sessionId);
+    await this.#ensureSessionDir(sessionDir);
+    const absolute = safeResolve(sessionDir, relativePath);
+    await mkdir(path.dirname(absolute), { recursive: true });
+    await appendFile(absolute, `${JSON.stringify(payload)}\n`, "utf8");
+    return path.relative(sessionDir, absolute);
+  }
+
+  async readSessionJsonl(sessionId: string, relativePath: string): Promise<unknown[]> {
+    const sessionDir = this.resolveSessionPath(sessionId);
+    try {
+      const text = await readFile(safeResolve(sessionDir, relativePath), "utf8");
+      return text
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line) as unknown);
+    } catch (error) {
+      if (isNodeError(error) && error.code === "ENOENT") {
+        return [];
+      }
+      throw error;
+    }
   }
 
   resolveAgentPath(sessionId: string, agentId: string): string {
